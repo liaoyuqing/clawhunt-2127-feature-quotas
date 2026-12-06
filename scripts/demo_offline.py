@@ -156,9 +156,11 @@ def main() -> int:
     print_reserve(3, second)
 
     set_request_id("req_demo_4")
+    rejected = []
     try:
         quota_service.reserve(db, principal, ReserveRequest(feature_code=FEATURE, prompt=PROMPT, max_tokens=100))
     except ApiError as exc:
+        rejected.append(exc)
         print_reject(4, exc)
 
     set_request_id("req_demo_5")
@@ -183,6 +185,7 @@ def main() -> int:
     try:
         quota_service.reserve(db, principal, ReserveRequest(feature_code=FEATURE, prompt=PROMPT, max_tokens=50))
     except ApiError as exc:
+        rejected.append(exc)
         print_reject(7, exc)
 
     events = event_bus.events("gw.quota.warning")
@@ -205,8 +208,25 @@ def main() -> int:
             )
         )
 
+    # Every number printed above is checked here; any drift exits non-zero.
+    assert rejected and rejected[0].status_code == 429
+    assert rejected[0].code == "QUOTA_EXCEEDED"
+    assert rejected[0].details["reason"] == "token_limit"
+    assert rejected[0].details["reset_at"].endswith("+08:00")
+    assert first.reserved_tokens == 107 and first.used_tokens == 107
+    assert settled.refunded_tokens == 67 and settled.used_tokens == 40
+    assert replay == settled and replay.refunded_tokens == 67
+    assert second.used_tokens == 265 and second.warning_emitted is True
+    assert settled2.refunded_tokens == -5 and settled2.used_tokens == 270
+    assert third.used_tokens == 282 and third.warning_emitted is False
+    assert len(events) == 1 and events[0]["threshold_tokens"] == 240
+    print()
+    print("offline assertions: reserve/settle/replay/warning/429/replay numbers all matched")
+
     keys = sorted(fake.keys("gw:*"))
     print()
+    quota_key = next(k for k in keys if k.endswith(":day:2026-12-06"))
+    assert fake.hget(quota_key, "tokens") == "282" and fake.hget(quota_key, "calls") == "3"
     for key in keys:
         key_type = fake.type(key)
         if key_type == "hash":

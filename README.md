@@ -549,19 +549,21 @@ step 1: reserve  reserved= 107 used= 107 calls= 1 warning=False over_quota=False
 step 2: settle   reserved= 107 actual=  40 refunded=  67 used=  40 calls= 1 warning=False over_quota=False
 step 2b: replay  same reservation settled again -> refunded=67 used=40 identical=True (marker hit, no double refund)
 step 3: reserve  reserved= 225 used= 265 calls= 2 warning=True over_quota=False window=2026-12-06 reset_at=2026-12-07T00:00:00+08:00
-step 4: reserve  HTTP 429 QUOTA_EXCEEDED reason=token_limit reset_at=2026-12-07T00:00:00+08:00 retry_after=44099s
+step 4: reserve  HTTP 429 QUOTA_EXCEEDED reason=token_limit reset_at=2026-12-07T00:00:00+08:00 retry_after=43326s
 step 5: settle   reserved= 225 actual= 230 refunded=  -5 used= 270 calls= 2 warning=False over_quota=False
 step 6: reserve  reserved=  12 used= 282 calls= 3 warning=False over_quota=False window=2026-12-06 reset_at=2026-12-07T00:00:00+08:00
-step 7: reserve  HTTP 429 QUOTA_EXCEEDED reason=token_limit reset_at=2026-12-07T00:00:00+08:00 retry_after=44099s
+step 7: reserve  HTTP 429 QUOTA_EXCEEDED reason=token_limit reset_at=2026-12-07T00:00:00+08:00 retry_after=43326s
 
 events: gw.quota.warning count=1
 event payload: {"feature_code": "ai.summary", "window": "2026-12-06", "used_tokens": 265, "token_limit": 300, "threshold_tokens": 240, "reset_at": "2026-12-07T00:00:00+08:00"}
 
-redis: gw:quota:9fdfc537-6730-4bdb-a490-057ff5f73aa1:ai.summary:day:2026-12-06 type=hash ttl=44219 {'tokens': '282', 'calls': '3'}
-redis: gw:quota:9fdfc537-6730-4bdb-a490-057ff5f73aa1:ai.summary:day:2026-12-06:warned type=string ttl=44219 value=1
-redis: gw:quota:settle:20082a21-605f-494f-967d-04c15819e5ab type=hash ttl=604800 {'org_id': '9fdfc537-6730-4bdb-a490-057ff5f73aa1', 'reserved_tokens': '107', 'actual_tokens': '40', 'refunded_tokens': '67', 'used_tokens': '40', 'used_calls': '1', 'used_user_tokens': '0', 'warn_new': '0', 'over_quota': '0', 'user_key': ''}
-redis: gw:quota:settle:69622cf3-ce87-4b45-b8d3-8f430a939a79 type=hash ttl=604800 {'org_id': '9fdfc537-6730-4bdb-a490-057ff5f73aa1', 'reserved_tokens': '225', 'actual_tokens': '230', 'refunded_tokens': '-5', 'used_tokens': '270', 'used_calls': '2', 'used_user_tokens': '0', 'warn_new': '0', 'over_quota': '0', 'user_key': ''}
-redis: gw:resv:5af7a008-9a97-4069-960c-e6371e3a70a0 type=hash ttl=7200 {'tokens': '12', 'user_tokens': '0', 'quota_key': 'gw:quota:9fdfc537-6730-4bdb-a490-057ff5f73aa1:ai.summary:day:2026-12-06', 'user_key': '', 'warn_key': 'gw:quota:9fdfc537-6730-4bdb-a490-057ff5f73aa1:ai.summary:day:2026-12-06:warned', 'token_limit': '300', 'warn_ratio': '0.8', 'quota_ttl': '44219', 'user_ttl': '44219', 'feature_code': 'ai.summary', 'org_id': '9fdfc537-6730-4bdb-a490-057ff5f73aa1', 'user_id': '', 'period': 'day', 'window': '2026-12-06', 'reset_at': '2026-12-07T00:00:00+08:00'}
+offline assertions: reserve/settle/replay/warning/429/replay numbers all matched
+
+redis: gw:quota:45cde1c3-761e-42b7-8b63-cad2c4918b35:ai.summary:day:2026-12-06 type=hash ttl=43446 {'tokens': '282', 'calls': '3'}
+redis: gw:quota:45cde1c3-761e-42b7-8b63-cad2c4918b35:ai.summary:day:2026-12-06:warned type=string ttl=43446 value=1
+redis: gw:quota:settle:2d2db81f-a81b-4fb0-aab2-f84fd2d03b04 type=hash ttl=604800 {'org_id': '45cde1c3-761e-42b7-8b63-cad2c4918b35', 'reserved_tokens': '225', 'actual_tokens': '230', 'refunded_tokens': '-5', 'used_tokens': '270', 'used_calls': '2', 'used_user_tokens': '0', 'warn_new': '0', 'over_quota': '0', 'user_key': ''}
+redis: gw:quota:settle:4e3f6be4-1a84-4211-8c10-30d390490432 type=hash ttl=604800 {'org_id': '45cde1c3-761e-42b7-8b63-cad2c4918b35', 'reserved_tokens': '107', 'actual_tokens': '40', 'refunded_tokens': '67', 'used_tokens': '40', 'used_calls': '1', 'used_user_tokens': '0', 'warn_new': '0', 'over_quota': '0', 'user_key': ''}
+redis: gw:resv:eab56df6-8bae-4571-99a3-f107366fbf15 type=hash ttl=7200 {'tokens': '12', 'user_tokens': '0', 'quota_key': 'gw:quota:45cde1c3-761e-42b7-8b63-cad2c4918b35:ai.summary:day:2026-12-06', 'user_key': '', 'warn_key': 'gw:quota:45cde1c3-761e-42b7-8b63-cad2c4918b35:ai.summary:day:2026-12-06:warned', 'token_limit': '300', 'warn_ratio': '0.8', 'quota_ttl': '43446', 'user_ttl': '43446', 'feature_code': 'ai.summary', 'org_id': '45cde1c3-761e-42b7-8b63-cad2c4918b35', 'user_id': '', 'period': 'day', 'window': '2026-12-06', 'reset_at': '2026-12-07T00:00:00+08:00'}
 ```
 
 上面 `redis:` 各行是脚本最后的 `HGETALL/TTL` 快照（采集时剩余 TTL），脚本只对 key 名做隐藏前缀替换，其余字段原样打印。输出逐行对应：预占（提示词 27 字符 → 7 token，+ `max_tokens` 100）、少用退款（107 - 40 = 67）、重复结算命中标记（`identical=True`）、用量 265 跨过 240 阈值只发一次预警、硬拒绝 429（`reset_at=2026-12-07T00:00:00+08:00`）、实际用量超过预占时补扣 5（`refunded=-5`）、并发窗口键里 `tokens=282` 与 `calls=3` 一致累加。真实 PG + Redis 的 44 个集成用例仍以第 8 节为准。
@@ -585,7 +587,7 @@ redis: gw:resv:5af7a008-9a97-4069-960c-e6371e3a70a0 type=hash ttl=7200 {'tokens'
 | 13 | 变更写审计（前后值 / 操作人 / 时间 / request_id） | `app/services/audit.py`、`upsert_quota`、`soft_delete_quota` | `test_admin_api.py::test_update_writes_before_and_after_audit` | 通过（`action=update`，before/after 均落库，`operator=gateway-admin`，`request_id=req-audit-001`） |
 | 14 | 软删除后不再生效 | `soft_delete_quota`、`_active_quota`、部分唯一索引 | `test_soft_delete.py`、`test_reject.py::test_soft_deleted_quota_is_not_enforced` | 通过（行保留 `deleted_at`，列表为空，重建生成新行，预占 → 404） |
 | 15 | 混合并发下用量守恒 | `reserve.lua` + `settle.lua` | `test_concurrency.py::test_mixed_concurrent_reserve_and_settle_conserves_the_counters` | 通过：`used=1400 = Σ实际 400 + Σ未结算预占 1000`，`refunded=600`，`calls=20` |
-| 16 | 无 PG/Redis 也能复现核心逻辑 | `scripts/demo_offline.py`、`requirements-dev.txt` | 脚本自身断言（每次 `assertEquals` 失败即退出码非 0） | 通过：真实输出见 8.1，退出码 0 |
+| 16 | 无 PG/Redis 也能复现核心逻辑 | `scripts/demo_offline.py`、`requirements-dev.txt` | 脚本内 12 条断言，任一不符即退出码非 0 | 通过：真实输出见 8.1，退出码 0 |
 
 ## 10. 已知边界
 
