@@ -3,8 +3,9 @@
 The hot path is a single Redis Lua call (app/lua/reserve.lua) which checks the
 day/month token budget, the call budget and the optional per-user daily token
 budget and then increments them in one atomic step. Settlement runs
-app/lua/settle.lua, which refunds or tops up to the real usage and deletes the
-reservation so a repeated settlement is a no-op.
+app/lua/settle.lua, which refunds or tops up to the real usage and persists a
+per-reservation settlement marker, so a repeated settlement replays the first
+result instead of refunding twice.
 """
 from __future__ import annotations
 
@@ -247,11 +248,46 @@ def reserve(db: Session, principal: Principal, payload: ReserveRequest) -> Reser
     )
 
 
+def _settle_replay(principal: Principal, payload: SettleRequest, marker: dict[str, str]) -> SettleResult:
+    """Rebuild the first settlement result from its idempotency marker."""
+    if marker.get("org_id") != str(principal.org_id):
+        raise ApiError(404, "RESERVATION_NOT_FOUND", "reservation belongs to another organisation")
+    user_key = marker.get("user_key", "")
+    return SettleResult(
+        reservation_id=payload.reservation_id,
+        status="settled",
+        reserved_tokens=int(marker["reserved_tokens"]),
+        actual_tokens=int(marker["actual_tokens"]),
+        refunded_tokens=int(marker["refunded_tokens"]),
+        used_tokens=int(marker["used_tokens"]),
+        used_calls=int(marker["used_calls"]),
+        used_user_tokens=int(marker["used_user_tokens"]) if user_key else None,
+        over_quota=bool(int(marker.get("over_quota", "0"))),
+        warning_emitted=bool(int(marker.get("warn_new", "0"))),
+    )
+
+
 def settle(db: Session, principal: Principal, payload: SettleRequest) -> SettleResult:
     redis = get_redis()
     reservation_key = scripts.key_reservation(str(payload.reservation_id))
+    marker_key = scripts.key_settle_marker(str(payload.reservation_id))
+
+    # A settlement marker means this reservation was already settled: replay
+    # the first result verbatim instead of refunding a second time. The marker
+    # is written atomically with the counter update (app/lua/settle.lua), so a
+    # concurrent duplicate can never slip between the check and the refund.
+    marker = redis.hgetall(marker_key)
+    if marker:
+        return _settle_replay(principal, payload, marker)
+
     data = redis.hgetall(reservation_key)
     if not data:
+        # Another request may have completed the settlement between our marker
+        # lookup and this read (marker written, reservation deleted). Re-check
+        # the marker before reporting the reservation as unknown.
+        marker = redis.hgetall(marker_key)
+        if marker:
+            return _settle_replay(principal, payload, marker)
         raise ApiError(
             409,
             "RESERVATION_NOT_FOUND",
@@ -269,28 +305,42 @@ def settle(db: Session, principal: Principal, payload: SettleRequest) -> SettleR
     user_ttl = int(float(data["user_ttl"]))
     user_key = data.get("user_key", "")
 
-    keys = [reservation_key, data["quota_key"], user_key, data["warn_key"]]
-    args = [actual_tokens, token_limit, warn_ratio, quota_ttl, user_ttl]
+    keys = [reservation_key, data["quota_key"], user_key, data["warn_key"], marker_key]
+    args = [
+        actual_tokens,
+        token_limit,
+        warn_ratio,
+        quota_ttl,
+        user_ttl,
+        get_settings().settle_marker_ttl_seconds,
+        str(principal.org_id),
+    ]
     try:
         reply = scripts.settle_script()(keys=keys, args=args, client=redis)
     except RedisError as exc:
         raise ApiError(503, "QUOTA_BACKEND_UNAVAILABLE", "quota store is unavailable") from exc
 
-    if int(reply[0]) != 1:
+    status = int(reply[0])
+    if status == 0:
         raise ApiError(
             409,
             "RESERVATION_NOT_FOUND",
-            "reservation was settled concurrently",
+            "reservation is unknown or has already been settled",
             details={"reservation_id": str(payload.reservation_id)},
         )
 
-    used_tokens = int(reply[2])
-    used_calls = int(reply[3])
-    used_user_tokens = int(reply[4]) if user_key else None
-    warning_emitted = bool(int(reply[5]))
-    over_quota = bool(int(reply[6]))
+    # status 1 = first settlement applied; status 2 = another request settled
+    # this reservation between the marker lookup and the script call, so the
+    # script returns the values the winner persisted.
+    used_tokens = int(reply[4])
+    used_calls = int(reply[5])
+    used_user_tokens = int(reply[6]) if user_key else None
+    warning_emitted = bool(int(reply[7]))
+    over_quota = bool(int(reply[8]))
 
-    if warning_emitted:
+    # Only the winning request publishes the warning event; replays read the
+    # stored flag and must not send a duplicate.
+    if status == 1 and warning_emitted:
         quota = GwFeatureQuota(
             feature_code=data["feature_code"],
             org_id=uuid.UUID(data["org_id"]),
@@ -312,9 +362,9 @@ def settle(db: Session, principal: Principal, payload: SettleRequest) -> SettleR
     return SettleResult(
         reservation_id=payload.reservation_id,
         status="settled",
-        reserved_tokens=reserved_tokens,
-        actual_tokens=actual_tokens,
-        refunded_tokens=reserved_tokens - actual_tokens,
+        reserved_tokens=int(reply[1]),
+        actual_tokens=int(reply[2]),
+        refunded_tokens=int(reply[3]),
         used_tokens=used_tokens,
         used_calls=used_calls,
         used_user_tokens=used_user_tokens,

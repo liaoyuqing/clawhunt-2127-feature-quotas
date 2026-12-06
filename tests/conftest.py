@@ -27,6 +27,8 @@ os.environ.setdefault(
 )
 os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:6379/11")
 os.environ.setdefault("GW_QUOTA_TZ", "Asia/Shanghai")
+os.environ.setdefault("GW_ADMIN_TOKEN", "test-admin-token-2127")
+os.environ.setdefault("GW_ADMIN_OPERATOR", "gateway-admin")
 os.environ.setdefault("GW_EVENT_LOG_PATH", str(ROOT / "var" / "events.test.jsonl"))
 
 
@@ -120,12 +122,21 @@ def tenant():
 
 
 @pytest.fixture
-def admin_headers(tenant):
+def admin_token():
+    return os.environ["GW_ADMIN_TOKEN"]
+
+
+@pytest.fixture
+def admin_headers(tenant, admin_token):
+    """The ONLY administrator credential: a bearer token from the environment.
+
+    X-User-Id / X-Roles are deliberately absent: they must not be able to
+    grant the administrator role.
+    """
     return {
-        "X-User-Id": "u-admin-01",
+        "Authorization": f"Bearer {admin_token}",
         "X-Org-Id": tenant["org_id"],
         "X-Site-Id": tenant["site_id"],
-        "X-Roles": "gateway_admin",
     }
 
 
@@ -135,7 +146,6 @@ def member_headers(tenant):
         "X-User-Id": "u-member-01",
         "X-Org-Id": tenant["org_id"],
         "X-Site-Id": tenant["site_id"],
-        "X-Roles": "member",
     }
 
 

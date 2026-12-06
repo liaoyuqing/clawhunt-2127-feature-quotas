@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Path, Query, Response
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_principal, require_admin
+from app.api.deps import get_db, require_admin
 from app.core.request_context import get_request_id
 from app.schemas.quota import QuotaOut, QuotaUpsert
 from app.services import quota_service
@@ -17,7 +17,7 @@ FEATURE_CODE = Path(min_length=2, max_length=64, pattern=r"^[a-z0-9][a-z0-9_.-]*
 
 @router.get("", response_model=list[QuotaOut])
 def list_quotas(
-    principal: Principal = Depends(get_principal),
+    principal: Principal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> list[QuotaOut]:
     rows = quota_service.list_quotas(db, principal)
@@ -28,7 +28,7 @@ def list_quotas(
 def get_usage(
     feature_code: str = FEATURE_CODE,
     user_id: str | None = Query(default=None, max_length=64),
-    principal: Principal = Depends(get_principal),
+    principal: Principal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> dict:
     return quota_service.get_usage(db, principal, feature_code, user_id)

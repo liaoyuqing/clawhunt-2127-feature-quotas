@@ -59,7 +59,7 @@ def test_under_usage_is_refunded_and_counters_match(http_client, admin_headers, 
     assert body["used_tokens"] == 30
     assert body["used_calls"] == 1
 
-    usage = http_client.get("/api/gw/quotas/ai.summary/usage", headers=member_headers).json()
+    usage = http_client.get("/api/gw/quotas/ai.summary/usage", headers=admin_headers).json()
     assert usage["used_tokens"] == 30
     assert usage["used_calls"] == 1
 
@@ -71,7 +71,7 @@ def test_under_usage_is_refunded_and_counters_match(http_client, admin_headers, 
     assert 0 < redis.ttl(key) <= 86400 + 120
 
 
-def test_over_usage_is_charged_extra_and_settlement_is_single_shot(http_client, admin_headers, member_headers):
+def test_over_usage_is_charged_extra_and_settlement_is_idempotent(http_client, admin_headers, member_headers):
     create_quota(http_client, admin_headers, token_limit=10000, call_limit=10)
     reserved = _reserve(http_client, member_headers, max_tokens=50).json()
     settled = _settle(http_client, member_headers, reserved["reservation_id"], 20, 100)
@@ -81,13 +81,43 @@ def test_over_usage_is_charged_extra_and_settlement_is_single_shot(http_client, 
     assert body["refunded_tokens"] == -70
     assert body["used_tokens"] == 120
 
+    # Second settlement of the same reservation must return the first result
+    # verbatim (same refund, same counters) instead of charging again.
     again = _settle(http_client, member_headers, reserved["reservation_id"], 20, 100)
-    assert again.status_code == 409
-    assert again.json()["code"] == "RESERVATION_NOT_FOUND"
+    assert again.status_code == 200
+    assert again.json() == body
 
-    usage = http_client.get("/api/gw/quotas/ai.summary/usage", headers=member_headers).json()
+    # Even a different payload is ignored: the marker is the source of truth.
+    replay = _settle(http_client, member_headers, reserved["reservation_id"], 999, 0)
+    assert replay.status_code == 200
+    assert replay.json() == body
+
+    usage = http_client.get("/api/gw/quotas/ai.summary/usage", headers=admin_headers).json()
     assert usage["used_tokens"] == 120
     assert usage["used_calls"] == 1
+
+
+def test_settle_replay_creates_no_negative_counters(http_client, admin_headers, member_headers):
+    create_quota(http_client, admin_headers, token_limit=10000, call_limit=10)
+    reserved = _reserve(http_client, member_headers, max_tokens=500).json()
+    first = _settle(http_client, member_headers, reserved["reservation_id"], 0, 20).json()
+    assert first["refunded_tokens"] == 480
+    for _ in range(5):
+        again = _settle(http_client, member_headers, reserved["reservation_id"], 0, 20)
+        assert again.status_code == 200
+        assert again.json() == first
+
+    from app.services.redis_client import get_redis
+    from app.services.scripts import key_quota, key_settle_marker
+
+    _, _, window = period_window("day", utcnow(), "Asia/Shanghai")
+    quota_key = key_quota(admin_headers["X-Org-Id"], "ai.summary", "day", window)
+    redis = get_redis()
+    assert int(redis.hget(quota_key, "tokens")) == 20
+    assert int(redis.hget(quota_key, "calls")) == 1
+    marker = redis.hgetall(key_settle_marker(reserved["reservation_id"]))
+    assert marker["refunded_tokens"] == "480"
+    assert int(redis.ttl(key_settle_marker(reserved["reservation_id"]))) > 0
 
 
 def test_calls_are_counted_once_per_reservation(http_client, admin_headers, member_headers):
@@ -95,7 +125,7 @@ def test_calls_are_counted_once_per_reservation(http_client, admin_headers, memb
     for _ in range(3):
         reserved = _reserve(http_client, member_headers, max_tokens=10).json()
         assert _settle(http_client, member_headers, reserved["reservation_id"], 0, 5).status_code == 200
-    usage = http_client.get("/api/gw/quotas/ai.summary/usage", headers=member_headers).json()
+    usage = http_client.get("/api/gw/quotas/ai.summary/usage", headers=admin_headers).json()
     assert usage["used_calls"] == 3
     assert usage["used_tokens"] == 15
 

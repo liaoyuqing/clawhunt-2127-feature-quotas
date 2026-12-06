@@ -50,7 +50,7 @@ def test_warning_fires_once_when_usage_crosses_the_ratio(http_client, admin_head
     assert event["threshold_tokens"] == 800
     assert event["reset_at"].endswith("+08:00")
 
-    usage = http_client.get("/api/gw/quotas/ai.summary/usage", headers=member_headers).json()
+    usage = http_client.get("/api/gw/quotas/ai.summary/usage", headers=admin_headers).json()
     assert usage["warning_emitted"] is True
 
 
@@ -70,4 +70,5 @@ def test_warning_flag_has_a_ttl_that_covers_the_window(http_client, admin_header
 
 def test_warning_requires_admin_to_read(http_client, member_headers):
     response = http_client.get("/api/gw/events", headers=member_headers)
-    assert response.status_code == 403
+    assert response.status_code == 401
+    assert response.json()["code"] == "UNAUTHENTICATED"

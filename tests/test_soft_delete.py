@@ -46,6 +46,7 @@ def test_delete_unknown_feature_is_404(http_client, admin_headers):
     assert response.json()["code"] == "QUOTA_NOT_CONFIGURED"
 
 
-def test_delete_requires_admin(http_client, member_headers):
+def test_delete_requires_the_admin_bearer_token(http_client, member_headers):
     response = http_client.request("DELETE", "/api/gw/quotas/ai.summary", headers=member_headers)
-    assert response.status_code == 403
+    assert response.status_code == 401
+    assert response.json()["code"] == "UNAUTHENTICATED"

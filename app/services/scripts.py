@@ -41,3 +41,7 @@ def key_warn(quota_key: str) -> str:
 
 def key_reservation(reservation_id: str) -> str:
     return f"gw:resv:{reservation_id}"
+
+
+def key_settle_marker(reservation_id: str) -> str:
+    return f"gw:quota:settle:{reservation_id}"

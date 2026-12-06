@@ -1,23 +1,28 @@
-"""Identity / role stub for the dependency on S2-IAM (identity, roles, data scope).
+"""Identity contract for the two trust boundaries of this gateway.
 
-Contract used by this service (to be replaced by the real S2-IAM middleware):
-  * authenticated principal comes from the access token and exposes
-    user_id, org_id, site_id and roles;
-  * in this stub those values arrive as headers so the whole flow can be
-    exercised before S2-IAM is integrated:
-        X-User-Id : opaque user id
-        X-Org-Id  : organisation UUID
-        X-Site-Id : site UUID
-        X-Roles   : comma separated role codes, e.g. "gateway_admin,member"
-  * a principal without any GW_ADMIN_ROLES role may read quotas and consume
-    quota but may not write configuration (403 FORBIDDEN).
+Admin writes/reads (quota configuration, usage, event-bus inspection) are
+authorised ONLY by the gateway administrator bearer token
+(Authorization: Bearer <GW_ADMIN_TOKEN>, token value read from the
+environment). No client supplied header can grant the administrator role:
+X-User-Id / X-Roles are not consulted for authorisation at all.
+
+The runtime inference endpoints (reserve / settle / complete) do not accept the
+administrator token. Their end-user identity is injected by the downstream
+gateway (S2-GW) after it has authenticated the caller; in production that hop
+is a trusted network boundary. This service therefore uses X-Org-Id,
+X-Site-Id and X-User-Id there purely as data-scope values, never as proof of a
+role.
+
+Production note: S2-IAM resolves the access token and injects the principal;
+this service trusts no client supplied identity header for privileges.
 """
 from __future__ import annotations
 
+import hmac
 import uuid
 from dataclasses import dataclass
 
-from fastapi import Depends, Request
+from fastapi import Depends, Header, Request
 
 from app.core.config import get_settings
 from app.core.errors import ApiError
@@ -28,19 +33,12 @@ class Principal:
     user_id: str
     org_id: uuid.UUID
     site_id: uuid.UUID
-    roles: tuple[str, ...]
-
-    @property
-    def is_gateway_admin(self) -> bool:
-        return bool(set(self.roles) & set(get_settings().admin_roles))
 
 
-def _uuid_header(request: Request, name: str, *, required: bool = True) -> uuid.UUID | None:
+def _uuid_header(request: Request, name: str) -> uuid.UUID:
     raw = request.headers.get(name)
     if not raw:
-        if required:
-            raise ApiError(401, "UNAUTHENTICATED", f"missing identity header {name}")
-        return None
+        raise ApiError(401, "UNAUTHENTICATED", f"missing identity header {name}")
     try:
         return uuid.UUID(raw)
     except ValueError as exc:
@@ -48,22 +46,50 @@ def _uuid_header(request: Request, name: str, *, required: bool = True) -> uuid.
 
 
 def get_principal(request: Request) -> Principal:
+    """Runtime principal injected by the downstream gateway for inference calls.
+
+    Only the data-scope identity is read here. Role headers are ignored on
+    purpose: they are not an authorisation source anywhere in this service.
+    """
     user_id = request.headers.get("X-User-Id")
     if not user_id:
         raise ApiError(401, "UNAUTHENTICATED", "missing identity header X-User-Id")
-    org_id = _uuid_header(request, "X-Org-Id")
-    site_id = _uuid_header(request, "X-Site-Id")
-    raw_roles = request.headers.get("X-Roles", "")
-    roles = tuple(role.strip() for role in raw_roles.split(",") if role.strip())
-    return Principal(user_id=user_id, org_id=org_id, site_id=site_id, roles=roles)
+    return Principal(
+        user_id=user_id,
+        org_id=_uuid_header(request, "X-Org-Id"),
+        site_id=_uuid_header(request, "X-Site-Id"),
+    )
 
 
-def require_admin(principal: Principal = Depends(get_principal)) -> Principal:
-    if not principal.is_gateway_admin:
+def _admin_token_configured() -> str:
+    token = get_settings().admin_token
+    if not token:
         raise ApiError(
             403,
             "FORBIDDEN",
-            "gateway administrator role required",
-            details={"required_roles": list(get_settings().admin_roles), "actual_roles": list(principal.roles)},
+            "gateway administrator token is not configured on this instance",
         )
-    return principal
+    return token
+
+
+def require_admin(
+    request: Request,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> Principal:
+    """Authorise an administrator strictly by the env-configured bearer token."""
+    expected = _admin_token_configured()
+    if not authorization:
+        raise ApiError(401, "UNAUTHENTICATED", "missing bearer token")
+    scheme, _, presented = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not presented:
+        raise ApiError(401, "UNAUTHENTICATED", "expected Authorization: Bearer <token>")
+    if not hmac.compare_digest(presented, expected):
+        raise ApiError(403, "FORBIDDEN", "invalid gateway administrator token")
+
+    # Authenticated as the administrator; the org/site headers only pick the
+    # tenant whose configuration is being managed.
+    return Principal(
+        user_id=get_settings().admin_operator,
+        org_id=_uuid_header(request, "X-Org-Id"),
+        site_id=_uuid_header(request, "X-Site-Id"),
+    )

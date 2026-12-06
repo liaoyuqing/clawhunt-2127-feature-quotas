@@ -41,7 +41,7 @@ def test_429_contains_reset_at_at_next_day_start(http_client, admin_headers, mem
     assert body["reset_at"].endswith("+08:00")
     assert int(rejected.headers["Retry-After"]) > 0
 
-    usage = http_client.get("/api/gw/quotas/ai.summary/usage", headers=member_headers).json()
+    usage = http_client.get("/api/gw/quotas/ai.summary/usage", headers=admin_headers).json()
     assert usage["used_tokens"] == 60
     assert usage["used_calls"] == 1
 
