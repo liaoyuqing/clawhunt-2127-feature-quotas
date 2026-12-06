@@ -38,7 +38,11 @@ clawhunt-2127-feature-quotas/
 │   │   ├── scripts.py         # Lua 加载与键构造
 │   │   └── upstream_stub.py   # 上游模型桩
 │   └── main.py
+├── docker-compose.yml         # 可选一键环境：postgres:16 + redis:3.0.504 + test 容器
 ├── examples/                  # curl 用的示例 JSON
+├── scripts/
+│   ├── run_tests.sh           # bash：校验环境变量 → alembic upgrade head → pytest
+│   └── run_tests.ps1          # Windows 无 bash 时的等价脚本（已实跑，见第 8 节）
 ├── requirements.txt
 ├── pytest.ini
 ├── tests/                     # 40 个用例：管理、预占结算、预警、拒绝、软删除、并发、迁移
@@ -49,7 +53,7 @@ clawhunt-2127-feature-quotas/
 
 | 变量 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `DATABASE_URL` | 是 | — | PostgreSQL 16 连接串，示例 `postgresql+psycopg://postgres:CHANGE_ME@db.internal.example:15433/appdb` |
+| `DATABASE_URL` | 是 | — | PostgreSQL 16 连接串，示例 `postgresql+psycopg://postgres:CHANGE_ME@db.internal.example:5432/appdb` |
 | `REDIS_URL` | 是 | — | Redis 连接串，示例 `redis://redis.internal.example:6379/0` |
 | `GW_QUOTA_TZ` | 否 | `UTC` | 日 / 月窗口对齐时区，决定 `reset_at` 的偏移（本仓库测试用 `Asia/Shanghai`，输出 `+08:00`） |
 | `GW_ADMIN_ROLES` | 否 | `gateway_admin` | 逗号分隔的网关管理员角色码 |
@@ -62,15 +66,27 @@ clawhunt-2127-feature-quotas/
 
 ## 3. 迁移与启动
 
+### Option A：本机已装 PostgreSQL 16 / Redis（交付验证走的就是这条路）
+
 ```bash
 python -m venv .venv
 .venv/Scripts/python.exe -m pip install -r requirements.txt   # Linux/macOS 用 .venv/bin/python
-export DATABASE_URL="postgresql+psycopg://postgres:CHANGE_ME@db.internal.example:15433/appdb"
-export REDIS_URL="redis://redis.internal.example:6379/0"
+export DATABASE_URL="postgresql+psycopg://postgres:CHANGE_ME@<host>:5432/appdb"
+export REDIS_URL="redis://<host>:6379/0"
 export GW_QUOTA_TZ="Asia/Shanghai"
 python -m alembic upgrade head
 python -m uvicorn app.main:app --host <host> --port <port>
 ```
+
+### Option B：docker compose
+
+```bash
+docker compose up -d postgres redis      # 等到两个服务 healthy
+docker compose run --rm test             # 容器内 pip install + bash scripts/run_tests.sh
+docker compose down -v
+```
+
+`docker-compose.yml` 提供 `postgres:16`、`redis:3.0.504` 与一个跑 pytest 的 `test` 服务（`DATABASE_URL` 指向 `postgres`，`REDIS_URL` 用 `/11`，`depends_on` 带 healthcheck 条件）。**交付机器没有 Docker，这个文件未在本机执行过**，它是与本机实测等价的声明式环境定义；本机实测走的是 Option A。
 
 `alembic upgrade head` 的实测输出（空库从零迁移，并验证 `current`、`downgrade base`、再次 `upgrade head`）：
 
@@ -367,11 +383,31 @@ HTTP 422
 
 ## 8. 测试
 
+一键脚本（推荐，脚本先跑迁移再跑 pytest，任一步失败即退出）：
+
 ```bash
-export DATABASE_URL="postgresql+psycopg://postgres:CHANGE_ME@db.internal.example:15433/appdb_test"
-export REDIS_URL="redis://redis.internal.example:6379/11"
+createdb -h <host> -p 5432 -U postgres gw_quotas_test
+export DATABASE_URL="postgresql+psycopg://postgres:CHANGE_ME@<host>:5432/gw_quotas_test"
+export REDIS_URL="redis://<host>:6379/11"
 export GW_QUOTA_TZ="Asia/Shanghai"
+bash scripts/run_tests.sh            # Windows 无 bash：pwsh -File scripts/run_tests.ps1
+```
+
+也可以手动执行同样的步骤（`-s` 让并发用例的 print 不被 pytest 捕获）：
+
+```bash
+python -m alembic upgrade head
 python -m pytest -v -s
+```
+
+本机 `scripts/run_tests.ps1` 实跑尾部输出（`scripts/run_tests.sh` 是本机无 bash 时的同步骤孪生脚本，交付机用 ps1 验证）：
+
+```text
+[run_tests] python: Python 3.11.9
+[run_tests] alembic upgrade head
+[run_tests] pytest
+...
+============================= 40 passed in 39.90s =============================
 ```
 
 `tests/conftest.py` 对测试库执行 `alembic downgrade base`（忽略空库报错）+ `alembic upgrade head`，每个用例前清空两张表并 `flushdb` 测试库 Redis，然后在空闲端口起真实 uvicorn，用 httpx 发真 HTTP 请求——测的是真 PG、真 Redis、真 ASGI 服务，不是 mock。

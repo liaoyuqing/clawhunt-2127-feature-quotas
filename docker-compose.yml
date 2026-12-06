@@ -1,0 +1,46 @@
+# Equivalent local environment for machines that have Docker.
+# The delivery verification machine had no Docker, so this file was never executed
+# there; the test suite itself was run against a native PostgreSQL 16 and Redis 3.0.504.
+#
+#   docker compose up --build --abort-on-container-exit test
+#
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: CHANGE_ME
+      POSTGRES_DB: gw_quotas_test
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d gw_quotas_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  redis:
+    image: redis:3.0.504
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  test:
+    image: python:3.11-slim
+    working_dir: /app
+    volumes:
+      - ".:/app"
+    environment:
+      DATABASE_URL: "postgresql+psycopg://postgres:CHANGE_ME@postgres:5432/gw_quotas_test"
+      REDIS_URL: "redis://redis:6379/11"
+      GW_QUOTA_TZ: "Asia/Shanghai"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: >-
+      bash -lc "pip install -q -r requirements.txt && bash scripts/run_tests.sh"
