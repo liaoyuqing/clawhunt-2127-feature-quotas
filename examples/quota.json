@@ -1,0 +1,8 @@
+{
+  "period": "day",
+  "token_limit": 1000,
+  "call_limit": 2,
+  "per_user_daily_tokens": 900,
+  "warn_ratio": 0.8,
+  "hard_reject": true
+}
