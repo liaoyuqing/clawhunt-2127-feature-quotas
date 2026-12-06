@@ -49,8 +49,8 @@ clawhunt-2127-feature-quotas/
 
 | 变量 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `DATABASE_URL` | 是 | — | PostgreSQL 16 连接串，示例 `postgresql+psycopg://postgres:CHANGE_ME@127.0.0.1:15433/appdb` |
-| `REDIS_URL` | 是 | — | Redis 连接串，示例 `redis://127.0.0.1:6379/0` |
+| `DATABASE_URL` | 是 | — | PostgreSQL 16 连接串，示例 `postgresql+psycopg://postgres:CHANGE_ME@db.internal.example:15433/appdb` |
+| `REDIS_URL` | 是 | — | Redis 连接串，示例 `redis://redis.internal.example:6379/0` |
 | `GW_QUOTA_TZ` | 否 | `UTC` | 日 / 月窗口对齐时区，决定 `reset_at` 的偏移（本仓库测试用 `Asia/Shanghai`，输出 `+08:00`） |
 | `GW_ADMIN_ROLES` | 否 | `gateway_admin` | 逗号分隔的网关管理员角色码 |
 | `GW_DEFAULT_WARN_RATIO` | 否 | `0.8` | 预警比例默认值（写入配置时显式值优先） |
@@ -65,11 +65,11 @@ clawhunt-2127-feature-quotas/
 ```bash
 python -m venv .venv
 .venv/Scripts/python.exe -m pip install -r requirements.txt   # Linux/macOS 用 .venv/bin/python
-export DATABASE_URL="postgresql+psycopg://postgres:CHANGE_ME@127.0.0.1:15433/appdb"
-export REDIS_URL="redis://127.0.0.1:6379/0"
+export DATABASE_URL="postgresql+psycopg://postgres:CHANGE_ME@db.internal.example:15433/appdb"
+export REDIS_URL="redis://redis.internal.example:6379/0"
 export GW_QUOTA_TZ="Asia/Shanghai"
 python -m alembic upgrade head
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8099
+python -m uvicorn app.main:app --host <host> --port <port>
 ```
 
 `alembic upgrade head` 的实测输出（空库从零迁移，并验证 `current`、`downgrade base`、再次 `upgrade head`）：
@@ -196,12 +196,12 @@ redis.call('DEL', KEYS[1])                          -- 删掉预占 => 重复结
 | GET | `/api/gw/events?topic=` | 读取事件总线桩（管理员） |
 | GET | `/healthz` | 存活检查 |
 
-以下命令与输出为一台演示实例（127.0.0.1:8099，独立库与 Redis db 12）上的原样记录，`-w` 打印状态码；示例 JSON 在 `examples/` 下。
+以下命令与输出为一台演示实例（<host>:<port>，独立库与 Redis db 12）上的原样记录，`-w` 打印状态码；示例 JSON 在 `examples/` 下。
 
 ### 6.1 新建配额
 
 ```bash
-curl -s -X PUT "http://127.0.0.1:8099/api/gw/quotas/ai.summary" -H "Content-Type: application/json" \
+curl -s -X PUT "http://<host>:<port>/api/gw/quotas/ai.summary" -H "Content-Type: application/json" \
   -H "X-User-Id: u-admin" -H "X-Org-Id: 11111111-1111-1111-1111-111111111111" \
   -H "X-Site-Id: 22222222-2222-2222-2222-222222222222" -H "X-Roles: gateway_admin" \
   --data-binary "@examples/quota.json"
@@ -217,7 +217,7 @@ HTTP 200
 ### 6.2 预占 400 token（第一次调用）
 
 ```bash
-curl -s -X POST "http://127.0.0.1:8099/api/gw/inference/reserve" -H "Content-Type: application/json" \
+curl -s -X POST "http://<host>:<port>/api/gw/inference/reserve" -H "Content-Type: application/json" \
   -H "X-User-Id: u-member-42" -H "X-Org-Id: 11111111-1111-1111-1111-111111111111" \
   -H "X-Site-Id: 22222222-2222-2222-2222-222222222222" -H "X-Roles: member" \
   --data-binary "@examples/reserve.json"
@@ -243,7 +243,7 @@ HTTP 200
 
 ```bash
 echo '{"reservation_id":"7fd5006e-f673-475d-b1ec-548563d77c65","actual_prompt_tokens":20,"actual_completion_tokens":100}' > settle-runtime.json
-curl -s -X POST "http://127.0.0.1:8099/api/gw/inference/settle" -H "Content-Type: application/json" \
+curl -s -X POST "http://<host>:<port>/api/gw/inference/settle" -H "Content-Type: application/json" \
   -H "X-User-Id: u-member-42" -H "X-Org-Id: 11111111-1111-1111-1111-111111111111" \
   -H "X-Site-Id: 22222222-2222-2222-2222-222222222222" -H "X-Roles: member" \
   --data-binary "@settle-runtime.json"
@@ -259,7 +259,7 @@ HTTP 200
 ### 6.5 查用量
 
 ```bash
-curl -s "http://127.0.0.1:8099/api/gw/quotas/ai.summary/usage?user_id=u-1001" \
+curl -s "http://<host>:<port>/api/gw/quotas/ai.summary/usage?user_id=u-1001" \
   -H "X-User-Id: u-member-42" -H "X-Org-Id: 11111111-1111-1111-1111-111111111111" \
   -H "X-Site-Id: 22222222-2222-2222-2222-222222222222" -H "X-Roles: member"
 ```
@@ -272,7 +272,7 @@ HTTP 200
 ### 6.6 第三次调用：call_limit=2 已用尽，硬超额 429
 
 ```bash
-curl -s -X POST "http://127.0.0.1:8099/api/gw/inference/reserve" -H "Content-Type: application/json" \
+curl -s -X POST "http://<host>:<port>/api/gw/inference/reserve" -H "Content-Type: application/json" \
   -H "X-User-Id: u-member-42" -H "X-Org-Id: 11111111-1111-1111-1111-111111111111" \
   -H "X-Site-Id: 22222222-2222-2222-2222-222222222222" -H "X-Roles: member" \
   --data-binary "@examples/reserve-small.json"
@@ -288,7 +288,7 @@ HTTP 429
 ### 6.7 预警事件只发一次
 
 ```bash
-curl -s "http://127.0.0.1:8099/api/gw/events?topic=gw.quota.warning" \
+curl -s "http://<host>:<port>/api/gw/events?topic=gw.quota.warning" \
   -H "X-User-Id: u-admin" -H "X-Org-Id: 11111111-1111-1111-1111-111111111111" \
   -H "X-Site-Id: 22222222-2222-2222-2222-222222222222" -H "X-Roles: gateway_admin"
 ```
@@ -310,7 +310,7 @@ HTTP 403
 ### 6.9 非法 period：422
 
 ```bash
-curl -s -X PUT "http://127.0.0.1:8099/api/gw/quotas/ai.summary" -H "Content-Type: application/json" \
+curl -s -X PUT "http://<host>:<port>/api/gw/quotas/ai.summary" -H "Content-Type: application/json" \
   -H "X-User-Id: u-admin" -H "X-Org-Id: 11111111-1111-1111-1111-111111111111" \
   -H "X-Site-Id: 22222222-2222-2222-2222-222222222222" -H "X-Roles: gateway_admin" \
   --data-binary "@examples/quota-invalid-period.json"
@@ -368,8 +368,8 @@ HTTP 422
 ## 8. 测试
 
 ```bash
-export DATABASE_URL="postgresql+psycopg://postgres:CHANGE_ME@127.0.0.1:15433/appdb_test"
-export REDIS_URL="redis://127.0.0.1:6379/11"
+export DATABASE_URL="postgresql+psycopg://postgres:CHANGE_ME@db.internal.example:15433/appdb_test"
+export REDIS_URL="redis://redis.internal.example:6379/11"
 export GW_QUOTA_TZ="Asia/Shanghai"
 python -m pytest -v -s
 ```
